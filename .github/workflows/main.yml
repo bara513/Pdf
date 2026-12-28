@@ -15,11 +15,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract project ZIP
+      - name: Install system tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y unzip
+          sudo apt-get install -y unzip build-essential curl wget file libssl-dev pkg-config
 
+      - name: Extract project ZIP
+        run: |
           if [ ! -f "BAR-Image2PDF-source.zip" ]; then
             echo "ERROR: Project ZIP not found!"
             exit 1
@@ -29,7 +31,6 @@ jobs:
           unzip -q BAR-Image2PDF-source.zip -d extracted
 
           echo "ZIP extracted successfully."
-          find extracted -maxdepth 3 -type f | head -50
 
       - name: Detect project directory
         run: |
@@ -38,21 +39,46 @@ jobs:
           while IFS= read -r -d '' file; do
             DIR="$(dirname "$file")"
 
-            if [ -f "$DIR/src-tauri/tauri.conf.json" ] || \
-               [ -f "$DIR/src-tauri/tauri.conf.json5" ] || \
-               [ -f "$DIR/src-tauri/Tauri.toml" ]; then
+            if [ -f "$DIR/src-tauri/tauri.conf.json" ]; then
               PROJECT_DIR="$DIR"
               break
             fi
           done < <(find "$GITHUB_WORKSPACE/extracted" -type f -name package.json -print0)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Could not find the Tauri project."
+            echo "ERROR: Could not find Tauri project."
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Project found: $PROJECT_DIR"
+
+      - name: Fix Tauri configuration
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = 'src-tauri/tauri.conf.json';
+
+          if (!fs.existsSync(path)) {
+            throw new Error('tauri.conf.json not found');
+          }
+
+          const config = JSON.parse(fs.readFileSync(path, 'utf8'));
+
+          if (config.bundle) {
+            config.bundle.targets = 'all';
+          } else {
+            config.bundle = { targets: 'all' };
+          }
+
+          fs.writeFileSync(
+            path,
+            JSON.stringify(config, null, 2) + '\n'
+          );
+
+          console.log('Tauri configuration fixed.');
+          NODE
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -63,7 +89,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -74,18 +100,6 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
-
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            curl \
-            wget \
-            file \
-            libssl-dev \
-            pkg-config \
-            unzip
 
       - name: Install frontend dependencies
         working-directory: ${{ env.PROJECT_DIR }}
